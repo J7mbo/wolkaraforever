@@ -1,0 +1,47 @@
+# WolkaraForever layer patch 0091 - mobile interface: a tap or hold the floating sticks took reaches the game
+#
+# Why: floating sticks own every touch in their half of the screen, so a window's close
+# button, a bag slot or the game menu under a thumb could not be tapped, and a bag item
+# could not be used, without turning the gamepad off. TouchGamepad.m now hands a tap that
+# stayed put (only with the double-tap stick buttons off), and a finger held still and
+# lifted without moving, to the game with AKGamepadTapThroughNotification; the view the
+# game draws in clicks there the way a direct touch would - pointer to the spot, button
+# down, button up - with the left button for a tap and the right one for a hold.
+#
+# Applies after: 0090-ipados-direct-tap.patch
+# Applies to: translation/AppKit/AppKit.m
+# Upstream: no (the floating sticks are WolkaraForever's touch layer).
+#
+--- a/translation/AppKit/AppKit.m
++++ b/translation/AppKit/AppKit.m
+@@ -392,6 +392,9 @@
+             _pinch = [[UIPinchGestureRecognizer alloc] initWithTarget:self action:@selector(directPinch:)];
+             _pinch.cancelsTouchesInView = NO; _pinch.delaysTouchesEnded = NO;
+             [self addGestureRecognizer:_pinch];
++            // A tap or hold the floating sticks took but the game should have had (TouchGamepad.m).
++            [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(gamepadTapThrough:)
++                                                       name:@"AKGamepadTapThroughNotification" object:nil];
+             // iPad touch: the add-on's buttons, played by the fingers, with their keys sent through
+             // this view. The pinch is told not to take a finger that is on a button.
+             if (AKInterfaceModeIsTouchPlay()) {
+@@ -997,6 +1000,20 @@
+     [self moveHoverTo:point inside:CGRectContainsPoint(self.bounds,point)];
+ }
+ - (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
++// Click where the floating stick was tapped or held, exactly as a direct touch there would
++// have: the pointer moves to it, then the button goes down and up. A quick tap is the left
++// button; a hold is the right one, as a hold is everywhere else on the screen.
++- (void)gamepadTapThrough:(NSNotification *)note {
++    NSNumber *x = note.userInfo[@"x"], *y = note.userInfo[@"y"], *button = note.userInfo[@"button"];
++    if (![x isKindOfClass:NSNumber.class] || ![y isKindOfClass:NSNumber.class] || !self.window) return;
++    BOOL right = [button isKindOfClass:NSNumber.class] && button.integerValue == 1;
++    CGPoint point = [self convertPoint:CGPointMake(x.doubleValue, y.doubleValue) fromView:nil];
++    if (!CGRectContainsPoint(self.bounds, point)) return;
++    [self postMouse:NSEventTypeMouseMoved at:point button:0];
++    [self postMouse:right ? NSEventTypeRightMouseDown : NSEventTypeLeftMouseDown at:point button:right ? 1 : 0];
++    [self postMouse:right ? NSEventTypeRightMouseUp : NSEventTypeLeftMouseUp at:point button:right ? 1 : 0];
++    AKLog(@"direct touch: a floating-stick %@ was handed to the game", right ? @"hold (right click)" : @"tap");
++}
+ static BOOL AKIsRight(UIEvent *ev) { return (ev.buttonMask & UIEventButtonMaskSecondary) != 0; }
+ - (BOOL)handleTrackpadTouches:(NSSet<UITouch *> *)touches event:(UIEvent *)event {
+     if (!_touchControls.trackpadEnabled) return NO;

@@ -1450,6 +1450,73 @@ static void TestFloating(UIView *host, AKPreviewGamepad *manager) {
     [prefs addKeepFreeAreaWithX:1.5 y:-2 width:0 height:0];
     assert(prefs.keepFree.count==0);
     assert([host hitTest:at(0.70,0.50) withEvent:nil]==rightStick);
+    // The app's own buttons beside the gamepad are answered before a thumb's half: a button
+    // under the overlay, in the left half, still gets its touch.
+    UIButton *own=[UIButton buttonWithType:UIButtonTypeSystem];
+    CGPoint ownAt=at(0.25,0.92);
+    own.frame=CGRectMake(ownAt.x-20,ownAt.y-20,40,40);
+    [host insertSubview:own belowSubview:overlay];
+    assert([host hitTest:ownAt withEvent:nil]==own);
+    own.hidden=YES;
+    assert([host hitTest:ownAt withEvent:nil]==leftStick);
+    [own removeFromSuperview];
+    assert([host hitTest:ownAt withEvent:nil]==leftStick);
+    // A tap that stayed put is handed to the game where it landed (with the double-tap stick
+    // buttons off); a drag is never a tap; with the stick buttons on the taps are theirs.
+    BOOL stickButtons=prefs.stickButtonsEnabled;
+    prefs.stickButtonsEnabled=NO;
+    NSMutableArray<NSDictionary *> *taps=[NSMutableArray new];
+    id tapObserver=[NSNotificationCenter.defaultCenter addObserverForName:AKGamepadTapThroughNotification object:nil
+        queue:nil usingBlock:^(NSNotification *note) { [taps addObject:note.userInfo]; }];
+    UIControl *camera=(id)rightStick;
+    CGPoint cameraMiddle=CGPointMake(CGRectGetMidX(camera.bounds),CGRectGetMidY(camera.bounds));
+    AKFixtureTouch *quick=[AKFixtureTouch new];
+    quick.point=cameraMiddle;
+    quick.when=300; [camera beginTrackingWithTouch:quick withEvent:nil];
+    quick.when=300.05; [camera endTrackingWithTouch:quick withEvent:nil];
+    assert(taps.count==1 && [taps[0][@"button"] isEqual:@0]);
+    assert([taps[0][@"x"] doubleValue]==cameraMiddle.x && [taps[0][@"y"] doubleValue]==cameraMiddle.y);
+    CGPoint after=[[rightStick valueForKey:@"position"] CGPointValue];
+    assert(fabs(after.x)<0.01 && fabs(after.y)<0.01);      // the tap left the camera where it was
+    AKFixtureTouch *steer=[AKFixtureTouch new];
+    steer.point=cameraMiddle;
+    steer.when=301; [camera beginTrackingWithTouch:steer withEvent:nil];
+    steer.point=CGPointMake(cameraMiddle.x+40,cameraMiddle.y);
+    steer.when=301.05; [camera continueTrackingWithTouch:steer withEvent:nil];
+    steer.when=301.10; [camera endTrackingWithTouch:steer withEvent:nil];
+    assert(taps.count==1);
+    // Between a tap and a hold is neither.
+    quick.when=302; [camera beginTrackingWithTouch:quick withEvent:nil];
+    quick.when=302.4; [camera endTrackingWithTouch:quick withEvent:nil];
+    assert(taps.count==1);
+    // A finger held still and lifted without moving is a right click where it was held, as a
+    // hold is everywhere else; a thumb resting on the stick for longer is nothing, and a hold
+    // that moved is steering.
+    quick.when=303; [camera beginTrackingWithTouch:quick withEvent:nil];
+    quick.when=303.6; [camera endTrackingWithTouch:quick withEvent:nil];
+    assert(taps.count==2 && [taps[1][@"button"] isEqual:@1]);
+    assert([taps[1][@"x"] doubleValue]==cameraMiddle.x && [taps[1][@"y"] doubleValue]==cameraMiddle.y);
+    after=[[rightStick valueForKey:@"position"] CGPointValue];
+    assert(fabs(after.x)<0.01 && fabs(after.y)<0.01);
+    quick.when=305; [camera beginTrackingWithTouch:quick withEvent:nil];
+    quick.when=308; [camera endTrackingWithTouch:quick withEvent:nil];
+    assert(taps.count==2);
+    steer.point=cameraMiddle;
+    steer.when=309; [camera beginTrackingWithTouch:steer withEvent:nil];
+    steer.point=CGPointMake(cameraMiddle.x+40,cameraMiddle.y);
+    steer.when=309.3; [camera continueTrackingWithTouch:steer withEvent:nil];
+    steer.point=cameraMiddle;
+    steer.when=309.6; [camera endTrackingWithTouch:steer withEvent:nil];
+    assert(taps.count==2);
+    // With the double-tap stick buttons on, taps are theirs; a hold is still the game's.
+    prefs.stickButtonsEnabled=YES;
+    quick.when=310; [camera beginTrackingWithTouch:quick withEvent:nil];
+    quick.when=310.05; [camera endTrackingWithTouch:quick withEvent:nil];
+    assert(taps.count==2);
+    quick.when=312; [camera beginTrackingWithTouch:quick withEvent:nil];
+    quick.when=312.6; [camera endTrackingWithTouch:quick withEvent:nil];
+    assert(taps.count==3 && [taps[2][@"button"] isEqual:@1]);
+    prefs.stickButtonsEnabled=NO;
     // A stick held by one finger is not grabbed by another touch in its half.
     AKFixtureTouch *touch=[AKFixtureTouch new];
     touch.point=CGPointMake(CGRectGetMidX(leftStick.bounds),0);
@@ -1471,9 +1538,11 @@ static void TestFloating(UIView *host, AKPreviewGamepad *manager) {
     assert(held.y>0.9 && fabs(held.x)<0.01);
     // The next touch on the stick stops the run, and does not turn into a click on the game.
     touch.point=CGPointMake(CGRectGetMidX(leftStick.bounds),CGRectGetMidY(leftStick.bounds));
+    NSUInteger tapsBefore=taps.count;
     [stick beginTrackingWithTouch:touch withEvent:nil];
     assert(badge.hidden);
     [stick endTrackingWithTouch:touch withEvent:nil];
+    assert(taps.count==tapsBefore);
     CGPoint stopped=[[leftStick valueForKey:@"position"] CGPointValue];
     assert(fabs(stopped.x)<0.01 && fabs(stopped.y)<0.01);
     // Leaving the arrangement lets go of everything, including a run.
@@ -1484,6 +1553,8 @@ static void TestFloating(UIView *host, AKPreviewGamepad *manager) {
     [stick continueTrackingWithTouch:touch withEvent:nil];
     [stick endTrackingWithTouch:touch withEvent:nil];
     assert(!badge.hidden);
+    [NSNotificationCenter.defaultCenter removeObserver:tapObserver];
+    prefs.stickButtonsEnabled=stickButtons;
     mode(AKInterfaceModeIPadOS);
     [manager toggleSettings]; [host layoutIfNeeded];
     assert(badge.hidden);
@@ -1498,7 +1569,7 @@ static void TestFloating(UIView *host, AKPreviewGamepad *manager) {
     if (off.on) { off.on=NO; [off sendActionsForControlEvents:UIControlEventValueChanged]; }
     sticksOnly.on=NO; [sticksOnly sendActionsForControlEvents:UIControlEventValueChanged];
     [manager toggleSettings]; [host layoutIfNeeded];
-    puts("TOUCH_GAMEPAD_FLOATING_PASS: the floating arrangement exists only with the mobile interface (ipados, a malformed value and no value keep Standard), each thumb's half is its stick, the corner is the jump, the bottom centre is left to the game, a reserved area is the player's own and wins over a half, and auto-run arms, confirms, runs, stops and is released by leaving the arrangement.");
+    puts("TOUCH_GAMEPAD_FLOATING_PASS: the floating arrangement exists only with the mobile interface (ipados, a malformed value and no value keep Standard), each thumb's half is its stick, the corner is the jump, the bottom centre is left to the game, a reserved area and the app's own buttons win over a half, a tap that stayed put is handed to the game as a left click (not with the double-tap stick buttons on) and a still hold as a right click (not a resting thumb, not one that moved, and neither for the touch that stops a run), and auto-run arms, confirms, runs, stops and is released by leaving the arrangement.");
 }
 // The sensitivity curve: full sensitivity is the stick as it is; lower values add a small dead
 // zone, soften small pushes and lower the top speed, keep the direction, and refuse nonsense.

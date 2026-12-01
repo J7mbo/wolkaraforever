@@ -104,6 +104,7 @@ CGPoint AKTouchGamepadShapeStick(CGPoint position, CGFloat sensitivity) {
 - (void)releaseInput { [self setPressed:NO]; }
 @end
 
+NSNotificationName const AKGamepadTapThroughNotification = @"AKGamepadTapThroughNotification";
 @interface AKGamepadStick : UIControl
 @property(nonatomic, copy) NSString *element;
 @property(nonatomic, readonly) CGPoint position;
@@ -122,6 +123,11 @@ CGPoint AKTouchGamepadShapeStick(CGPoint position, CGFloat sensitivity) {
 // of a double tap. Nothing about movement changes: this is measured after the finger is gone,
 // and a tap that travelled is not reported at all.
 @property(nonatomic, copy, nullable) void (^tapRecognized)(NSTimeInterval time);
+// A finger held still for a moment and lifted without moving, reported on lift: the overlay
+// may hand it to the game as a right click.
+@property(nonatomic, copy, nullable) void (^holdRecognized)(void);
+// Where that tap or hold landed, in window coordinates: read inside either block.
+@property(nonatomic, readonly) CGPoint tapWindowPoint;
 @property(nonatomic, readonly) BOOL autoRunning;
 - (void)pollAutoRun:(NSTimeInterval)now;
 - (void)reset;
@@ -141,6 +147,10 @@ CGPoint AKTouchGamepadShapeStick(CGPoint position, CGFloat sensitivity) {
 // fit in it and long enough that a normal double tap does.
 static const CGFloat AKStickTapTravel = 8;
 static const NSTimeInterval AKStickTapDuration = 0.35;
+// A finger held still at least this long is a hold - the same 0.45 s that makes a right click
+// anywhere else on the screen. Held longer than the upper bound it is a thumb resting on the
+// stick, and lifting it does nothing.
+static const NSTimeInterval AKStickHoldClick = 0.45, AKStickHoldClickLimit = 2.0;
 static const NSTimeInterval AKStickDoubleTapInterval = 0.32;
 // A stick button is a press, not a hold: it is released by itself after this, by a lifecycle
 // exit, or by leaving the arrangement, whichever comes first.
@@ -324,6 +334,9 @@ static const CGFloat AKWalkLockSize = 48, AKWalkLockGap = 28;
     BOOL tap = !_tapMoved && _tapTravel <= AKStickTapTravel && touch &&
         isfinite(touch.timestamp) && isfinite(_tapStarted) &&
         touch.timestamp >= _tapStarted && touch.timestamp - _tapStarted <= AKStickTapDuration;
+    BOOL hold = !_tapMoved && _tapTravel <= AKStickTapTravel && touch &&
+        isfinite(touch.timestamp) && isfinite(_tapStarted) &&
+        touch.timestamp - _tapStarted >= AKStickHoldClick && touch.timestamp - _tapStarted <= AKStickHoldClickLimit;
     if (_autoStage == 2 && _autoRunAllowed) {
         // Confirmed: the run stays on with the stick held forward, and the ring goes away.
         _autoRunning = YES;
@@ -332,11 +345,14 @@ static const CGFloat AKWalkLockSize = 48, AKWalkLockGap = 28;
         [self fadeOut];
         return;
     }
+    _tapWindowPoint = touch ? [touch locationInView:nil] : CGPointZero;
+    // The touch that stopped an auto-run did its job by stopping it: it is not also a tap.
+    BOOL stoppedRun = _stoppedRun;
     [self reset]; [self fadeOut];
     // Reported after the reset, so the tap is judged against a stick that is already let go of:
     // a gesture never depends on the position the tap left behind.
-    if (tap && self.tapRecognized) self.tapRecognized(touch.timestamp);
-    if (_stoppedRun) { _stoppedRun = NO; return; }
+    if (tap && !stoppedRun && self.tapRecognized) self.tapRecognized(touch.timestamp);
+    if (hold && !stoppedRun && self.holdRecognized) self.holdRecognized();
 }
 - (void)cancelTrackingWithEvent:(UIEvent *)event {
     (void)event;
@@ -513,6 +529,14 @@ static const CGFloat AKFloatRightMinX = 0.64, AKFloatRightMinY = 0.25, AKFloatRi
             AKGamepadOverlay *overlay = weakOverlay;
             if (overlay) [overlay stickTapped:overlay->_rightStick at:time];
         };
+        _leftStick.holdRecognized = ^{
+            AKGamepadOverlay *overlay = weakOverlay;
+            if (overlay) [overlay stickHeld:overlay->_leftStick];
+        };
+        _rightStick.holdRecognized = ^{
+            AKGamepadOverlay *overlay = weakOverlay;
+            if (overlay) [overlay stickHeld:overlay->_rightStick];
+        };
         // Common modes, because the guest drives the main run loop in modes of its own while it
         // runs; a default-mode timer would wait for the game to return to the default mode.
         __weak AKGamepadOverlay *weakSelf = self;
@@ -544,8 +568,33 @@ static const CGFloat AKFloatRightMinX = 0.64, AKFloatRightMinY = 0.25, AKFloatRi
 // own button, pressed for a moment. One tap is nothing - it is how a thumb lands on the ring
 // before steering - and a drag is never a tap at all, which is the rule that keeps this away
 // from the camera.
+// A floating stick held still and lifted without moving is a right click in the game where it
+// was held - the same gesture that right-clicks everywhere outside the sticks: using a bag
+// item, talking, looting. The stick buttons only use taps, so this is handed on with them on too.
+- (void)stickHeld:(AKGamepadStick *)stick {
+    if (!self.floatingActive || self.configuring || !_controlsVisible) return;
+    CGPoint point = stick.tapWindowPoint;
+    [NSNotificationCenter.defaultCenter postNotificationName:AKGamepadTapThroughNotification object:self
+        userInfo:@{@"x": @(point.x), @"y": @(point.y), @"button": @1}];
+    AKTouchControllerLog(AKTouchControllerEventGesture, @"hold-through",
+                         @{@"control": stick == _leftStick ? @"leftStick" : @"rightStick"});
+}
 - (void)stickTapped:(AKGamepadStick *)stick at:(NSTimeInterval)time {
     NSTimeInterval *last = stick == _leftStick ? &_leftTap : &_rightTap;
+    // Floating sticks take every touch in their half, so a tap that stayed put is handed on to
+    // the game where it landed: a window's close button, a bag slot, the game menu. The stick
+    // had already answered the touch; the tap only clicks once the finger is gone, and only
+    // when it did not steer. Double-tap stick buttons need those taps, so with them on nothing
+    // is handed on.
+    if (self.floatingActive && !_preferences.stickButtonsEnabled && !self.configuring && _controlsVisible) {
+        *last = 0;
+        CGPoint point = stick.tapWindowPoint;
+        [NSNotificationCenter.defaultCenter postNotificationName:AKGamepadTapThroughNotification object:self
+            userInfo:@{@"x": @(point.x), @"y": @(point.y), @"button": @0}];
+        AKTouchControllerLog(AKTouchControllerEventGesture, @"tap-through",
+                             @{@"control": stick == _leftStick ? @"leftStick" : @"rightStick"});
+        return;
+    }
     BOOL wanted = _preferences.stickButtonsEnabled && !self.configuring && _controlsVisible;
     if (wanted && !self.stickButtonsAvailable) {
         *last = 0;
@@ -868,6 +917,17 @@ static const CGFloat AKFloatRightMinX = 0.64, AKFloatRightMinY = 0.25, AKFloatRi
 // everywhere else - including any area the player reserved - is not ours, so the touch goes on
 // to whatever is underneath. Nothing here forwards a touch by hand: returning nil is the app's
 // own hit-testing doing it.
+// Whether one of this app's own buttons - the toolbar's keyboard, the arrow that shows it, and
+// any other control beside the gamepad in the game's view - is under the point. Those are
+// answered before a stick: a thumb's half of the screen never swallows the app's own button.
+- (BOOL)hostControlAt:(CGPoint)point event:(UIEvent *)event {
+    for (UIView *sibling in self.superview.subviews.reverseObjectEnumerator) {
+        if (sibling == self || sibling.hidden || sibling.alpha < 0.01 || !sibling.userInteractionEnabled) continue;
+        UIView *hit = [sibling hitTest:[self convertPoint:point toView:sibling] withEvent:event];
+        if ([hit isKindOfClass:UIControl.class] && hit.alpha >= 0.01) return YES;
+    }
+    return NO;
+}
 - (UIView *)floatingHit:(CGPoint)point event:(UIEvent *)event {
     CGSize size = self.bounds.size;
     if (size.width <= 0 || size.height <= 0) return nil;
@@ -880,6 +940,7 @@ static const CGFloat AKFloatRightMinX = 0.64, AKFloatRightMinY = 0.25, AKFloatRi
         CGFloat aw = area[@"w"].doubleValue, ah = area[@"h"].doubleValue;
         if (fx >= ax && fx <= ax + aw && fy >= ay && fy <= ay + ah) return nil;
     }
+    if ([self hostControlAt:point event:event]) return nil;
     // An ability zone is the player's own surface and sits inside a thumb's half, so it is
     // answered before the halves are: a zone under the camera thumb is still the zone.
     for (AKGamepadButton *zone in _zoneButtons) {

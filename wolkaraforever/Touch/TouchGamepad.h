@@ -8,6 +8,11 @@ CGPoint AKTouchGamepadStickPosition(CGPoint point, CGSize size);
 // 1 returns the position unchanged; lower values add a little dead zone, bend the magnitude
 // so small movements are gentler and lower the top speed. The direction is kept.
 CGPoint AKTouchGamepadShapeStick(CGPoint position, CGFloat sensitivity);
+// A tap on a floating stick that the game should have: userInfo x/y, window coordinates, and
+// button: 0 for a quick tap (left click), 1 for a finger held still and then lifted (right
+// click, the same hold that right-clicks anywhere else). The view the game draws in clicks
+// there (layer patch 0091).
+FOUNDATION_EXPORT NSNotificationName const AKGamepadTapThroughNotification;
 // Owns only our virtual device. Physical controllers and their handlers stay
 // with GameController/the guest. No game events or memory are inspected.
 // iPad touch's walk area in a view of `viewSize`: the outer third away from TouchPlay's hand (hand R, the

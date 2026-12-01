@@ -9,6 +9,14 @@
   with the controller layout. At 100 % a stick behaves exactly as before; lower values add a small
   dead zone, soften small pushes and lower the top speed, keeping the direction, for finer movement
   or a calmer camera.
+- **Floating sticks let you tap the game behind them.** Each floating stick took every touch in its
+  half of the screen, so a window's close button, a bag slot or a menu under your thumb couldn't be
+  tapped, or a bag item used, without turning the gamepad off. A quick tap that doesn't move is now
+  a left click in the game where it landed, and a finger held still for about half a second and
+  then lifted is a right click there, the same hold that right-clicks everywhere else. Moving still
+  steers, and a thumb resting on a stick for longer does nothing. With the double-tap **Stick
+  buttons** on, quick taps stay theirs. The touch that stops an auto-run is neither, and the app's
+  own buttons beside the gamepad are never covered by a stick's half.
 - **The Add-On Manager no longer crashes the launcher.** Opening the page on iPadOS 27 faulted
   inside UIKit while the page named itself, which took the whole app down before the manager
   drew. It now names itself on its navigation item, the way every other page does, and the

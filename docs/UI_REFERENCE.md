@@ -345,7 +345,7 @@ each one is.
 | **Shoulder button size**, **Sticks and face button size** | The size of the controls. |
 | **Movement stick sensitivity**, **Camera stick sensitivity** | How strongly each stick responds, 30-100 %. At 100 % a stick is unchanged; lower is finer movement or a calmer camera. |
 | **Sticks and jump only** | Hides every other button (phone layout). |
-| **Floating sticks** | Sticks that find your thumb, with jump in the corner (phone layout). |
+| **Floating sticks** | Sticks that find your thumb, with jump in the corner (phone layout). A quick tap that doesn't move is a left click in the game where you tapped (a close button, a bag slot, a menu), and a finger held still for about half a second and then lifted is a right click there (use a bag item, talk, loot), so you don't have to turn the gamepad off. With **Stick buttons** on, quick taps are the stick buttons' instead; holds still reach the game. The app's own buttons are never covered by a stick. |
 | **Triggers on the outside** | Which side the shoulder buttons sit on. Greyed in the simple layout. |
 | **Haptic feedback** | Controller vibration. |
 | **Performance overlay (FPS & Thermals)** | Draws the frame rate, GPU, thermal state, memory, battery and power state over the game. Tap it to collapse, drag it to move. |
